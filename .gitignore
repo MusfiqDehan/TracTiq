@@ -29,3 +29,6 @@ frontend/e2e/artifacts/sample-failure-trace/
 .DS_Store
 docs/
 sample-failure-trace/
+
+# Local learning workspace
+learn/
