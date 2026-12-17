@@ -16,12 +16,13 @@ RUN uv sync --no-dev
 COPY backend/alembic.ini /app/alembic.ini
 COPY backend/alembic /app/alembic
 COPY backend/tests /app/tests
+COPY backend/start.sh /app/start.sh
 COPY seed.json /app/seed.json
 
-RUN uv sync
+RUN chmod +x /app/start.sh && uv sync
 
 ENV UV_NO_SYNC=1
 
-EXPOSE 8003
+EXPOSE 8080
 
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+CMD ["/app/start.sh"]
