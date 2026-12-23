@@ -1,4 +1,6 @@
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from typing import Annotated, Any
 
 from fastapi import Depends, Header, Request
 from sqlalchemy import select
@@ -8,6 +10,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.security import decode_token
+from app.modules.admin.flags import is_feature_enabled
+from app.modules.admin.models import FEATURE_REGISTRY
 from app.modules.auth.models import User
 from app.modules.companies.models import Company
 from app.modules.teams.models import Membership, Team
@@ -20,11 +24,15 @@ class TeamContext:
     company: Company
 
 
+DBDep = Annotated[AsyncSession, Depends(get_db)]
+IfMatchHeader = Annotated[str | None, Header(alias="If-Match")]
+
+
 async def get_current_user(
     request: Request,
-    authorization: str | None = Header(default=None),
-    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-    db: AsyncSession = Depends(get_db),
+    db: DBDep,
+    authorization: Annotated[str | None, Header()] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
 ) -> User:
     """Resolve authenticated user from Bearer JWT (or X-User-Id only when AUTH_DEV_BYPASS=true)."""
     settings = get_settings()
@@ -51,13 +59,65 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None:
         raise AppError(401, "UNAUTHORIZED", "Authenticated user does not exist.")
+    if not user.is_active:
+        raise AppError(403, "ACCOUNT_DISABLED", "This user account has been deactivated.")
     return user
+
+
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+async def require_company_admin(user: CurrentUserDep) -> User:
+    """Enforce that the caller is a Company Admin (or Platform Super-Admin)."""
+    if user.role != "admin" and not user.is_super_admin:
+        raise AppError(403, "ADMIN_REQUIRED", "Administrator privileges are required.")
+    return user
+
+
+CompanyAdminDep = Annotated[User, Depends(require_company_admin)]
+
+
+async def require_super_admin(user: CurrentUserDep) -> User:
+    """Enforce that the caller is a Platform Super-Admin."""
+    if not user.is_super_admin:
+        raise AppError(
+            403,
+            "SUPER_ADMIN_REQUIRED",
+            "Platform Super-Admin privileges are required.",
+        )
+    return user
+
+
+SuperAdminDep = Annotated[User, Depends(require_super_admin)]
+
+
+def require_feature(
+    feature_key: str,
+) -> Callable[[CurrentUserDep, DBDep], Coroutine[Any, Any, None]]:
+    """Dependency factory enforcing that an effective feature flag is enabled."""
+
+    async def _guard(user: CurrentUserDep, db: DBDep) -> None:
+        enabled = await is_feature_enabled(
+            db,
+            feature_key=feature_key,
+            company_id=user.company_id,
+        )
+        if not enabled:
+            label = FEATURE_REGISTRY.get(feature_key, ("company", feature_key, ""))[1]
+            raise AppError(
+                403,
+                "FEATURE_DISABLED",
+                f"{label} is currently disabled by your administrator.",
+                [{"field": "feature_key", "message": feature_key}],
+            )
+
+    return _guard
 
 
 async def get_authorized_team(
     team_id: str,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> TeamContext:
     """Verify team belongs to user's company and user has access (Admin or Member/Observer).
 
@@ -87,8 +147,11 @@ async def get_authorized_team(
     return TeamContext(user=user, team=team, company=company)
 
 
+AuthorizedTeamDep = Annotated[TeamContext, Depends(get_authorized_team)]
+
+
 async def require_team_writer(
-    ctx: TeamContext = Depends(get_authorized_team),
+    ctx: AuthorizedTeamDep,
 ) -> TeamContext:
     """Enforce that the caller has write privileges on the authorized team (not an Observer)."""
     if ctx.user.role == "observer":
@@ -98,6 +161,9 @@ async def require_team_writer(
             "Observers have read-only access and cannot perform mutations.",
         )
     return ctx
+
+
+TeamWriterDep = Annotated[TeamContext, Depends(require_team_writer)]
 
 
 async def validate_owner_eligible(
