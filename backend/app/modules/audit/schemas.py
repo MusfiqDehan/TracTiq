@@ -4,6 +4,12 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class AuditLogFilterParams(BaseModel):
+    entity_type: str | None = None
+    actor_id: str | None = None
+    action: str | None = None
+
+
 class AuditLogDetail(BaseModel):
     label: str
     value: str | None = None
