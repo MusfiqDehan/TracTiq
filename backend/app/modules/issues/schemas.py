@@ -1,6 +1,15 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+
+class IssueFilterParams(BaseModel):
+    status: Literal["unsolved", "solved", "all"] = "unsolved"
+    search: str | None = None
+    owner_id: str | None = None
+    priority: int | None = Field(default=None, ge=1, le=5)
+    source_type: Literal["measurable", "rock", "todo"] | None = None
 
 
 class IssueSourceRead(BaseModel):
@@ -30,7 +39,7 @@ class IssueRead(BaseModel):
 
 
 class IssueCreateRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=500)
+    title: str = Field(min_length=1, max_length=500)
     priority: int | None = Field(default=None, ge=1, le=5)
 
     @field_validator("title")
@@ -60,7 +69,7 @@ class IssueUpdateRequest(BaseModel):
 
 
 class IssueSolveRequest(BaseModel):
-    resolution_note: str = Field(..., min_length=1)
+    resolution_note: str = Field(min_length=1)
 
     @field_validator("resolution_note")
     @classmethod
@@ -72,8 +81,8 @@ class IssueSolveRequest(BaseModel):
 
 
 class IssueAddTodoRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=500)
-    owner_id: str = Field(..., min_length=1)
+    title: str = Field(min_length=1, max_length=500)
+    owner_id: str = Field(min_length=1)
 
     @field_validator("title")
     @classmethod
