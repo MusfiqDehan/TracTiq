@@ -4,12 +4,36 @@ from typing import Any
 
 import jwt
 from jwt import InvalidTokenError
+from pwdlib import PasswordHash
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 
+_password_hasher = PasswordHash.recommended()
 
-def create_access_token(user_id: str, role: str, company_id: str) -> str:
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using Argon2id via pwdlib."""
+    return _password_hasher.hash(password)
+
+
+def verify_password(password: str, password_hash: str | None) -> bool:
+    """Verify a plaintext password against a stored Argon2id hash."""
+    if not password_hash:
+        return False
+    try:
+        return _password_hasher.verify(password, password_hash)
+    except Exception:
+        return False
+
+
+def create_access_token(
+    user_id: str,
+    role: str,
+    company_id: str,
+    *,
+    is_super_admin: bool = False,
+) -> str:
     """Create a signed HS256 JWT access token."""
     settings = get_settings()
     now = datetime.now(UTC)
@@ -17,6 +41,7 @@ def create_access_token(user_id: str, role: str, company_id: str) -> str:
         "sub": user_id,
         "role": role,
         "company_id": company_id,
+        "is_super_admin": is_super_admin,
         "type": "access",
         "jti": str(uuid.uuid4()),
         "iat": int(now.timestamp()),
@@ -25,7 +50,13 @@ def create_access_token(user_id: str, role: str, company_id: str) -> str:
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_refresh_token(user_id: str, role: str, company_id: str) -> str:
+def create_refresh_token(
+    user_id: str,
+    role: str,
+    company_id: str,
+    *,
+    is_super_admin: bool = False,
+) -> str:
     """Create a signed HS256 JWT refresh token."""
     settings = get_settings()
     now = datetime.now(UTC)
@@ -33,6 +64,7 @@ def create_refresh_token(user_id: str, role: str, company_id: str) -> str:
         "sub": user_id,
         "role": role,
         "company_id": company_id,
+        "is_super_admin": is_super_admin,
         "type": "refresh",
         "jti": str(uuid.uuid4()),
         "iat": int(now.timestamp()),
