@@ -2,6 +2,7 @@ import json
 import os
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import parse_utc_iso
 from app.core.config import get_settings
+from app.core.security import hash_password
+from app.modules.admin.models import (
+    COMPANY_SCOPED_FEATURES,
+    FEATURE_REGISTRY,
+    CompanyFeatureFlag,
+    PlatformFeatureFlag,
+)
 from app.modules.auth.models import User
 from app.modules.companies.models import Company
 from app.modules.issues.models import Issue
@@ -19,6 +27,11 @@ from app.modules.rocks.models import Milestone, Rock
 from app.modules.scorecard.models import Measurable, Score
 from app.modules.teams.models import Membership, Team
 from app.modules.todos.models import Todo
+
+
+@lru_cache(maxsize=4)
+def _cached_password_hash(raw_password: str) -> str:
+    return hash_password(raw_password)
 
 
 def resolve_seed_path() -> Path:
@@ -56,16 +69,29 @@ def seed_database(session: Session, *, reset: bool = False) -> None:
     """Load seed.json into PostgreSQL idempotently (or cleanly reset when reset=True)."""
     seed_path = resolve_seed_path()
     data = json.loads(seed_path.read_text(encoding="utf-8"))
+    settings = get_settings()
 
     meta_now = parse_utc_iso(data["meta"]["now"])
     company = data["company"]
     company_id = company["id"]
+    default_pw_hash = _cached_password_hash(settings.DEMO_DEFAULT_PASSWORD)
+    platform_admin_pw_hash = _cached_password_hash("SuperAdmin!2026")
+    tenant_admin_pw_hash = _cached_password_hash("TenantAdmin!2026")
 
     if reset:
         # Use ordered DELETE (RowExclusiveLock) instead of TRUNCATE (AccessExclusiveLock)
         # so test resets never deadlock against concurrent read-only queries.
-        session.execute(text("UPDATE issues SET source_todo_id = NULL WHERE source_todo_id IS NOT NULL"))
+        session.execute(
+            text("UPDATE issues SET source_todo_id = NULL WHERE source_todo_id IS NOT NULL")
+        )
         for table_name in (
+            "contact_submissions",
+            "call_participants",
+            "call_sessions",
+            "chat_messages",
+            "company_invites",
+            "company_feature_flags",
+            "platform_feature_flags",
             "audit_logs",
             "meeting_ratings",
             "meeting_attendees",
@@ -92,7 +118,13 @@ def seed_database(session: Session, *, reset: bool = False) -> None:
                 "name": company["name"],
                 "timezone": company["timezone"],
                 "created_at": meta_now,
-            }
+            },
+            {
+                "id": "co_platform",
+                "name": "TracTiq Platform",
+                "timezone": "America/Chicago",
+                "created_at": meta_now,
+            },
         ],
     )
 
@@ -109,14 +141,84 @@ def seed_database(session: Session, *, reset: bool = False) -> None:
         session,
         User,
         [
+            *[
+                {
+                    "id": u["id"],
+                    "company_id": company_id,
+                    "name": u["name"],
+                    "email": u["email"],
+                    "role": u["role"],
+                    "password_hash": default_pw_hash,
+                    "is_super_admin": u["id"] == "u1",
+                    "is_active": True,
+                    "created_at": meta_now,
+                }
+                for u in data["users"]
+            ],
             {
-                "id": u["id"],
+                "id": "u_platform_admin",
+                "company_id": "co_platform",
+                "name": "Platform Super Admin",
+                "email": "superadmin@tractiq.io",
+                "role": "admin",
+                "password_hash": platform_admin_pw_hash,
+                "is_super_admin": True,
+                "is_active": True,
+                "created_at": meta_now,
+            },
+            {
+                "id": "u_tenant_admin",
                 "company_id": company_id,
-                "name": u["name"],
-                "email": u["email"],
-                "role": u["role"],
+                "name": "Tenant Admin (Acme)",
+                "email": "tenantadmin@acme.test",
+                "role": "admin",
+                "password_hash": tenant_admin_pw_hash,
+                "is_super_admin": False,
+                "is_active": True,
+                "created_at": meta_now,
+            },
+        ],
+    )
+
+    # Ensure seeded users created before migration 0002 also get super-admin & password_hash
+    session.execute(
+        text(
+            "UPDATE users SET is_super_admin = TRUE WHERE id = 'u1' AND is_super_admin = FALSE"
+        )
+    )
+    session.execute(
+        text("UPDATE users SET password_hash = :pw WHERE password_hash IS NULL"),
+        {"pw": default_pw_hash},
+    )
+
+    # Seed platform & default company feature flags (all enabled by default)
+    _upsert_ignore(
+        session,
+        PlatformFeatureFlag,
+        [
+            {
+                "feature_key": key,
+                "enabled": True,
+                "description": desc,
+                "updated_by": "u1",
+                "updated_at": meta_now,
             }
-            for u in data["users"]
+            for key, (_, _, desc) in FEATURE_REGISTRY.items()
+        ],
+    )
+    _upsert_ignore(
+        session,
+        CompanyFeatureFlag,
+        [
+            {
+                "company_id": cid,
+                "feature_key": key,
+                "enabled": True,
+                "updated_by": "u1",
+                "updated_at": meta_now,
+            }
+            for cid in (company_id, "co_platform")
+            for key in COMPANY_SCOPED_FEATURES
         ],
     )
 
