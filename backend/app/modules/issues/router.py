@@ -1,15 +1,23 @@
-from typing import Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.concurrency import parse_expected_version
-from app.core.database import get_db
-from app.core.deps import TeamContext, get_authorized_team, require_team_writer
+from app.core.deps import (
+    AuthorizedTeamDep,
+    DBDep,
+    IfMatchHeader,
+    TeamContext,
+    TeamWriterDep,
+    require_feature,
+)
+from app.core.pagination import CursorPaginationQuery
 from app.core.responses import ApiResponse, make_response
 from app.modules.issues.schemas import (
     IssueAddTodoRequest,
     IssueCreateRequest,
+    IssueFilterParams,
     IssueRead,
     IssueSolveRequest,
     IssueUpdateRequest,
@@ -26,45 +34,44 @@ from app.modules.issues.service import (
 )
 from app.modules.todos.schemas import TodoRead
 
-router = APIRouter(prefix="/api/teams/{team_id}", tags=["issues"])
+router = APIRouter(
+    prefix="/api/teams/{team_id}",
+    tags=["issues"],
+    dependencies=[Depends(require_feature("issues"))],
+)
 
 
-@router.get("/issues", response_model=ApiResponse[list[IssueRead]])
+@router.get("/issues")
 async def get_issues(
     request: Request,
-    status: Literal["unsolved", "solved", "all"] = Query(default="unsolved"),
-    search: str | None = Query(default=None),
-    owner_id: str | None = Query(default=None),
-    priority: int | None = Query(default=None, ge=1, le=5),
-    source_type: Literal["measurable", "rock", "todo"] | None = Query(default=None),
-    cursor: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-    ctx: TeamContext = Depends(get_authorized_team),
-    db: AsyncSession = Depends(get_db),
+    filters: Annotated[IssueFilterParams, Query()],
+    page: CursorPaginationQuery,
+    ctx: AuthorizedTeamDep,
+    db: DBDep,
 ) -> ApiResponse[list[IssueRead]]:
     """List unsolved Issues in strict Issue order, or cursor-paginated solved Issues."""
     items, next_cursor, has_more = await list_team_issues(
         db,
         company_id=ctx.company.id,
         team_id=ctx.team.id,
-        status_filter=status,
-        search=search,
-        owner_id=owner_id,
-        priority=priority,
-        source_type=source_type,
-        cursor=cursor,
-        limit=limit,
+        status_filter=filters.status,
+        search=filters.search,
+        owner_id=filters.owner_id,
+        priority=filters.priority,
+        source_type=filters.source_type,
+        cursor=page.cursor,
+        limit=page.limit,
     )
     return make_response(items, request, next_cursor=next_cursor, has_more=has_more)
 
 
-@router.post("/issues", response_model=ApiResponse[IssueRead], status_code=201)
+@router.post("/issues", status_code=201)
 async def post_issue(
     body: IssueCreateRequest,
     request: Request,
     response: Response,
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamWriterDep,
+    db: DBDep,
 ) -> ApiResponse[IssueRead]:
     """Create a new Issue owned by the creator."""
     issue = await create_issue(
@@ -78,16 +85,13 @@ async def post_issue(
     return make_response(issue, request)
 
 
-@router.post("/issues/make-issue", response_model=ApiResponse[MakeIssueResult])
-@router.post("/scorecard/make-issue", response_model=ApiResponse[MakeIssueResult])
-async def post_make_issue(
+async def _handle_make_issue(
     body: MakeIssueRequest,
     request: Request,
     response: Response,
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamContext,
+    db: AsyncSession,
 ) -> ApiResponse[MakeIssueResult]:
-    """Concurrency-safe Make it an Issue from off-track Measurable+week, Rock, or overdue To-Do."""
     result = await make_issue_from_source(
         db,
         company_id=ctx.company.id,
@@ -101,15 +105,39 @@ async def post_make_issue(
     return make_response(result, request)
 
 
-@router.patch("/issues/{issue_id}", response_model=ApiResponse[IssueRead])
+@router.post("/issues/make-issue")
+async def post_make_issue(
+    body: MakeIssueRequest,
+    request: Request,
+    response: Response,
+    ctx: TeamWriterDep,
+    db: DBDep,
+) -> ApiResponse[MakeIssueResult]:
+    """Concurrency-safe Make it an Issue from off-track Measurable+week, Rock, or overdue To-Do."""
+    return await _handle_make_issue(body, request, response, ctx, db)
+
+
+@router.post("/scorecard/make-issue")
+async def post_scorecard_make_issue(
+    body: MakeIssueRequest,
+    request: Request,
+    response: Response,
+    ctx: TeamWriterDep,
+    db: DBDep,
+) -> ApiResponse[MakeIssueResult]:
+    """Concurrency-safe Make it an Issue from off-track Measurable+week, Rock, or overdue To-Do."""
+    return await _handle_make_issue(body, request, response, ctx, db)
+
+
+@router.patch("/issues/{issue_id}")
 async def patch_issue(
     issue_id: str,
     body: IssueUpdateRequest,
     request: Request,
     response: Response,
-    if_match: str | None = Header(default=None, alias="If-Match"),
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamWriterDep,
+    db: DBDep,
+    if_match: IfMatchHeader = None,
 ) -> ApiResponse[IssueRead]:
     """Update Issue priority with optional If-Match optimistic concurrency."""
     expected_version = parse_expected_version(if_match, body.expected_version)
@@ -126,14 +154,14 @@ async def patch_issue(
     return make_response(issue, request)
 
 
-@router.post("/issues/{issue_id}/solve", response_model=ApiResponse[IssueRead])
+@router.post("/issues/{issue_id}/solve")
 async def post_solve_issue(
     issue_id: str,
     body: IssueSolveRequest,
     request: Request,
     response: Response,
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamWriterDep,
+    db: DBDep,
 ) -> ApiResponse[IssueRead]:
     """Solve an Issue with a required resolution note."""
     issue = await solve_issue(
@@ -148,15 +176,13 @@ async def post_solve_issue(
     return make_response(issue, request)
 
 
-@router.post(
-    "/issues/{issue_id}/todos", response_model=ApiResponse[TodoRead], status_code=201
-)
+@router.post("/issues/{issue_id}/todos", status_code=201)
 async def post_issue_todo(
     issue_id: str,
     body: IssueAddTodoRequest,
     request: Request,
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamWriterDep,
+    db: DBDep,
 ) -> ApiResponse[TodoRead]:
     """Add a 7-day To-Do linked to a source Issue."""
     todo = await add_todo_from_issue(
