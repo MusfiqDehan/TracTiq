@@ -25,6 +25,7 @@ import { useAuth } from "@/features/auth/auth-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { TracTiqLogo } from "@/components/brand/TracTiqLogo";
 import { AuditLogDrawer } from "@/features/audit/components/AuditLogDrawer";
+import { TeamCommsDrawer } from "@/features/comms/components/TeamCommsDrawer";
 import { ScorecardSection } from "@/features/scorecard/components/ScorecardSection";
 import { IssuesSection } from "@/features/issues/components/IssuesSection";
 import { TodosSection } from "@/features/todos/components/TodosSection";
@@ -41,12 +42,13 @@ interface TeamWorkspaceProps {
 }
 
 export function TeamWorkspace({ teamId }: TeamWorkspaceProps) {
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, hasFeature } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
 
   const [auditOpen, setAuditOpen] = useState(false);
+  const [commsOpen, setCommsOpen] = useState(false);
   const [highlightedIssueId, setHighlightedIssueId] = useState<string | null>(
     null
   );
@@ -175,14 +177,23 @@ export function TeamWorkspace({ teamId }: TeamWorkspaceProps) {
     ? overview.rocks.filter((r) => r.status === "off_track").length
     : 0;
 
+  const scorecardOn = hasFeature("scorecard");
+  const issuesOn = hasFeature("issues");
+  const todosOn = hasFeature("todos");
+  const rocksOn = hasFeature("rocks");
+  const l10On = hasFeature("l10_meetings");
+  const commsOn = hasFeature("team_chat") || hasFeature("realtime_audio_video");
+
   return (
     <AppShell
       currentTeamId={teamId}
-      activeMeeting={activeMeeting}
+      activeMeeting={l10On ? activeMeeting : null}
       wsConnected={connected}
-      onStartMeeting={() => startMeetingMutation.mutate()}
+      onStartMeeting={l10On ? () => startMeetingMutation.mutate() : undefined}
       startingMeeting={startMeetingMutation.isPending}
       onOpenAuditLog={() => setAuditOpen(true)}
+      onOpenComms={commsOn ? () => setCommsOpen(true) : undefined}
+      commsLabel="Team Chat & Huddle"
     >
       <div className="space-y-6">
         {!overview ? (
@@ -206,7 +217,7 @@ export function TeamWorkspace({ teamId }: TeamWorkspaceProps) {
                     Level 10 Meetings, or switch accounts to edit.
                   </span>
                 </div>
-                <Link href="/" className="shrink-0">
+                <Link href="/login" className="shrink-0">
                   <Button size="sm" variant="secondary">
                     Switch Account
                   </Button>
@@ -285,48 +296,80 @@ export function TeamWorkspace({ teamId }: TeamWorkspaceProps) {
               </div>
             </div>
 
-            <div id="workspace-scorecard" className="scroll-mt-20">
-              <ScorecardSection
-                teamId={teamId}
-                scorecard={overview.scorecard}
-                canWrite={overview.team.can_write}
-                mode="team"
-                onIssueFocused={focusIssue}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-              <div id="workspace-issues" className="scroll-mt-20">
-                <IssuesSection
+            {scorecardOn ? (
+              <div id="workspace-scorecard" className="scroll-mt-20">
+                <ScorecardSection
                   teamId={teamId}
-                  unsolvedIssues={overview.unsolved_issues}
-                  eligibleOwners={overview.team.eligible_owners}
+                  scorecard={overview.scorecard}
                   canWrite={overview.team.can_write}
                   mode="team"
-                  highlightedIssueId={highlightedIssueId}
-                />
-              </div>
-
-              <div id="workspace-todos" className="scroll-mt-20">
-                <TodosSection
-                  teamId={teamId}
-                  initialTodos={overview.todos}
-                  eligibleOwners={overview.team.eligible_owners}
-                  canWrite={overview.team.can_write}
                   onIssueFocused={focusIssue}
                 />
               </div>
+            ) : (
+              <Card>
+                <CardContent className="p-4 text-xs text-[var(--text-muted)]">
+                  Weekly Scorecard is currently disabled by your workspace administrator.
+                </CardContent>
+              </Card>
+            )}
+
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              {issuesOn ? (
+                <div id="workspace-issues" className="scroll-mt-20">
+                  <IssuesSection
+                    teamId={teamId}
+                    unsolvedIssues={overview.unsolved_issues}
+                    eligibleOwners={overview.team.eligible_owners}
+                    canWrite={overview.team.can_write}
+                    mode="team"
+                    highlightedIssueId={highlightedIssueId}
+                  />
+                </div>
+              ) : (
+                <Card>
+                  <CardContent className="p-4 text-xs text-[var(--text-muted)]">
+                    IDS Issues is currently disabled by your workspace administrator.
+                  </CardContent>
+                </Card>
+              )}
+
+              {todosOn ? (
+                <div id="workspace-todos" className="scroll-mt-20">
+                  <TodosSection
+                    teamId={teamId}
+                    initialTodos={overview.todos}
+                    eligibleOwners={overview.team.eligible_owners}
+                    canWrite={overview.team.can_write}
+                    onIssueFocused={focusIssue}
+                  />
+                </div>
+              ) : (
+                <Card>
+                  <CardContent className="p-4 text-xs text-[var(--text-muted)]">
+                    7-Day To-Dos is currently disabled by your workspace administrator.
+                  </CardContent>
+                </Card>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-              <div id="workspace-rocks" className="scroll-mt-20 xl:col-span-2">
-                <RocksSection
-                  teamId={teamId}
-                  rocks={overview.rocks}
-                  canWrite={overview.team.can_write}
-                  onIssueFocused={focusIssue}
-                />
-              </div>
+              {rocksOn ? (
+                <div id="workspace-rocks" className="scroll-mt-20 xl:col-span-2">
+                  <RocksSection
+                    teamId={teamId}
+                    rocks={overview.rocks}
+                    canWrite={overview.team.can_write}
+                    onIssueFocused={focusIssue}
+                  />
+                </div>
+              ) : (
+                <Card className="xl:col-span-2" data-testid="rocks-disabled-notice">
+                  <CardContent className="p-4 text-xs text-[var(--text-muted)]">
+                    Quarterly Rocks is currently disabled by your workspace administrator.
+                  </CardContent>
+                </Card>
+              )}
 
               <Card>
                 <CardHeader>
@@ -408,6 +451,15 @@ export function TeamWorkspace({ teamId }: TeamWorkspaceProps) {
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
       />
+
+      {commsOn && overview && (
+        <TeamCommsDrawer
+          teamId={teamId}
+          teamName={overview.team.name}
+          open={commsOpen}
+          onOpenChange={setCommsOpen}
+        />
+      )}
     </AppShell>
   );
 }
