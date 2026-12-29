@@ -1,0 +1,16 @@
+port: 7880
+log_level: info
+
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 127.0.0.1
+
+keys:
+  devkey: tractiq_livekit_dev_secret_key_min_32_chars
+
+webhook:
+  api_key: devkey
+  urls:
+    - http://backend:8003/api/comms/webhooks/livekit
