@@ -1,5 +1,5 @@
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 from tests.conftest import auth_headers
 
@@ -67,3 +67,19 @@ async def test_openapi_schema_and_audit_cursor_pagination(client: AsyncClient) -
     )
     assert page2.status_code == 200
     assert len(page2.json()["data"]) >= 1
+
+    # Verify parameter-model defaults and invalid query bounds
+    default_issues = await client.get("/api/teams/team_lead/issues", headers=auth_headers("u2"))
+    assert default_issues.status_code == 200
+
+    bad_limit = await client.get("/api/teams/team_lead/issues?limit=0", headers=auth_headers("u2"))
+    assert bad_limit.status_code == 422
+    assert bad_limit.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    bad_priority = await client.get("/api/teams/team_lead/issues?priority=99", headers=auth_headers("u2"))
+    assert bad_priority.status_code == 422
+    assert bad_priority.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    bad_audit_limit = await client.get("/api/teams/team_lead/audit-logs?limit=201", headers=auth_headers("u2"))
+    assert bad_audit_limit.status_code == 422
+    assert bad_audit_limit.json()["error"]["code"] == "VALIDATION_ERROR"
