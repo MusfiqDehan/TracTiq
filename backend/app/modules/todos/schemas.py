@@ -1,6 +1,13 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel
+
+
+class TodoFilterParams(BaseModel):
+    status: Literal["all", "open", "done", "overdue"] = "all"
+    owner_id: str | None = None
+    search: str | None = None
 
 
 class TodoRead(BaseModel):
