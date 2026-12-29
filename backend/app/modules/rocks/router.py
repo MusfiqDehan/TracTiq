@@ -1,21 +1,25 @@
-from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Annotated
 
-from app.core.database import get_db
-from app.core.deps import TeamContext, get_authorized_team
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.core.deps import AuthorizedTeamDep, DBDep, require_feature
 from app.core.responses import ApiResponse, make_response
 from app.modules.rocks.schemas import RockRead
 from app.modules.rocks.service import list_team_rocks
 
-router = APIRouter(prefix="/api/teams/{team_id}/rocks", tags=["rocks"])
+router = APIRouter(
+    prefix="/api/teams/{team_id}/rocks",
+    tags=["rocks"],
+    dependencies=[Depends(require_feature("rocks"))],
+)
 
 
-@router.get("", response_model=ApiResponse[list[RockRead]])
+@router.get("")
 async def get_team_rocks(
     request: Request,
-    quarter: str | None = Query(default=None),
-    ctx: TeamContext = Depends(get_authorized_team),
-    db: AsyncSession = Depends(get_db),
+    ctx: AuthorizedTeamDep,
+    db: DBDep,
+    quarter: Annotated[str | None, Query()] = None,
 ) -> ApiResponse[list[RockRead]]:
     """Return read-only Rocks for the current quarter with computed status & milestones."""
     rocks = await list_team_rocks(
