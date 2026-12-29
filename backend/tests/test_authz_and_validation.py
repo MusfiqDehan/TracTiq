@@ -1,8 +1,8 @@
 import pytest
-from httpx import AsyncClient
+from fastapi.testclient import TestClient
+from httpx2 import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from starlette.testclient import TestClient
 
 from app.core.database import get_sync_session_factory
 from app.main import app
@@ -228,7 +228,10 @@ def test_websocket_snapshot_and_realtime_event_sync() -> None:
             assert adv.status_code == 200
 
             msg = ws.receive_json()
-            while msg["type"] == "TIMER_TICK":
+            while msg["type"] == "TIMER_TICK" or (
+                msg["type"] == "DOMAIN_EVENT"
+                and msg["event_type"] == "MeetingAttendeeJoined"
+            ):
                 msg = ws.receive_json()
             assert msg["type"] == "DOMAIN_EVENT"
             assert msg["event_type"] == "MeetingSectionAdvanced"
