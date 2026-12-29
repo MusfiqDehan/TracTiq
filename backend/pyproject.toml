@@ -4,8 +4,7 @@ version = "0.1.0"
 description = "TracTiq EOS Level 10 Meeting & Team Management Backend"
 requires-python = ">=3.14"
 dependencies = [
-  "fastapi==0.165.0",
-  "uvicorn[standard]==0.54.0",
+  "fastapi[standard]==0.168.2",
   "sqlalchemy[asyncio]==2.1.9",
   "alembic==1.20.1",
   "psycopg[binary,pool]==3.3.9",
@@ -13,13 +12,15 @@ dependencies = [
   "pydantic-settings==2.16.3",
   "pyjwt==2.15.1",
   "tzdata>=2025.1",
+  "pwdlib[argon2]>=0.4.2",
+  "httpx>=0.28.1",
 ]
 
 [dependency-groups]
 dev = [
   "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
-  "httpx==0.28.1",
+  "httpx2==2.18.1",
   "ruff==0.17.6",
   "mypy==2.4.1",
 ]
@@ -31,6 +32,9 @@ seed-db = "app.cli:seed_db_main"
 [build-system]
 requires = ["hatchling>=1.26.0"]
 build-backend = "hatchling.build"
+
+[tool.fastapi]
+entrypoint = "app.main:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
@@ -45,8 +49,8 @@ target-version = "py314"
 line-length = 110
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
-ignore = ["B008", "E501"]
+select = ["E", "F", "I", "UP", "B", "FAST"]
+ignore = ["E501", "FAST003"]
 
 [tool.mypy]
 python_version = "3.14"
