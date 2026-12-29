@@ -43,7 +43,6 @@ class ScorecardRead(BaseModel):
 
 class ScoreUpsertRequest(BaseModel):
     value: Decimal = Field(
-        ...,
         allow_inf_nan=False,
         ge=Decimal("-99999999999999.9999"),
         le=Decimal("99999999999999.9999"),
