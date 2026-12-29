@@ -103,4 +103,4 @@ class MeetingListItemRead(BaseModel):
 
 
 class MeetingRateRequest(BaseModel):
-    rating: int = Field(..., ge=1, le=10)
+    rating: int = Field(ge=1, le=10)
