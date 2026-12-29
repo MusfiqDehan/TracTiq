@@ -16,4 +16,4 @@ for i in range(60):
 
 uv run alembic upgrade head
 uv run seed-db
-exec uv run uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8080}"
+exec uv run fastapi run --port "${PORT:-8080}"
