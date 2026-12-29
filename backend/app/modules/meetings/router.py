@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -7,15 +9,15 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.database import get_async_session_factory, get_db
+from app.core.database import get_async_session_factory
 from app.core.deps import (
-    TeamContext,
-    get_authorized_team,
-    get_current_user,
-    require_team_writer,
+    AuthorizedTeamDep,
+    CurrentUserDep,
+    DBDep,
+    TeamWriterDep,
+    require_feature,
 )
 from app.core.responses import ApiResponse, make_response
 from app.core.security import decode_token
@@ -43,15 +45,14 @@ from app.modules.teams.models import Membership, Team
 router = APIRouter(tags=["meetings"])
 
 
-@router.post(
-    "/api/teams/{team_id}/meetings/start",
-    response_model=ApiResponse[MeetingActiveRead],
-    status_code=201,
-)
+_L10_GUARD = [Depends(require_feature("l10_meetings"))]
+
+
+@router.post("/api/teams/{team_id}/meetings/start", status_code=201, dependencies=_L10_GUARD)
 async def post_start_meeting(
     request: Request,
-    ctx: TeamContext = Depends(require_team_writer),
-    db: AsyncSession = Depends(get_db),
+    ctx: TeamWriterDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingActiveRead]:
     """Start a new Level 10 Meeting for the team (caller becomes facilitator)."""
     meeting = await start_meeting(
@@ -64,14 +65,11 @@ async def post_start_meeting(
     return make_response(meeting, request)
 
 
-@router.get(
-    "/api/teams/{team_id}/meetings/active",
-    response_model=ApiResponse[MeetingActiveRead | None],
-)
+@router.get("/api/teams/{team_id}/meetings/active", dependencies=_L10_GUARD)
 async def get_team_active_meeting(
     request: Request,
-    ctx: TeamContext = Depends(get_authorized_team),
-    db: AsyncSession = Depends(get_db),
+    ctx: AuthorizedTeamDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingActiveRead | None]:
     """Fetch the active Level 10 Meeting state for a team, or null if none."""
     active = await get_active_meeting(
@@ -83,14 +81,11 @@ async def get_team_active_meeting(
     return make_response(active, request)
 
 
-@router.get(
-    "/api/teams/{team_id}/meetings",
-    response_model=ApiResponse[list[MeetingListItemRead]],
-)
+@router.get("/api/teams/{team_id}/meetings", dependencies=_L10_GUARD)
 async def get_team_ended_meetings(
     request: Request,
-    ctx: TeamContext = Depends(get_authorized_team),
-    db: AsyncSession = Depends(get_db),
+    ctx: AuthorizedTeamDep,
+    db: DBDep,
 ) -> ApiResponse[list[MeetingListItemRead]]:
     """List ended meetings for the team (including seeded mt1 and mt2)."""
     items = await list_ended_meetings(
@@ -102,46 +97,37 @@ async def get_team_ended_meetings(
     return make_response(items, request)
 
 
-@router.post(
-    "/api/meetings/{meeting_id}/join",
-    response_model=ApiResponse[MeetingActiveRead],
-)
+@router.post("/api/meetings/{meeting_id}/join", dependencies=_L10_GUARD)
 async def post_join_meeting(
     meeting_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingActiveRead]:
     """Join an active meeting as an Admin, Team Member, or Observer."""
     _, active_read = await join_meeting(db, meeting_id=meeting_id, user=user)
     return make_response(active_read, request)
 
 
-@router.post(
-    "/api/meetings/{meeting_id}/advance",
-    response_model=ApiResponse[MeetingActiveRead],
-)
+@router.post("/api/meetings/{meeting_id}/advance", dependencies=_L10_GUARD)
 async def post_advance_meeting(
     meeting_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingActiveRead]:
     """Facilitator-only endpoint to advance to the next agenda section."""
     active = await advance_meeting(db, meeting_id=meeting_id, user=user)
     return make_response(active, request)
 
 
-@router.post(
-    "/api/meetings/{meeting_id}/rate",
-    response_model=ApiResponse[MeetingActiveRead],
-)
+@router.post("/api/meetings/{meeting_id}/rate", dependencies=_L10_GUARD)
 async def post_rate_meeting(
     meeting_id: str,
     body: MeetingRateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingActiveRead]:
     """Submit or update a 1-10 meeting rating (Admins & Team Members only)."""
     active = await rate_meeting(
@@ -150,30 +136,24 @@ async def post_rate_meeting(
     return make_response(active, request)
 
 
-@router.post(
-    "/api/meetings/{meeting_id}/end",
-    response_model=ApiResponse[MeetingSummaryRead],
-)
+@router.post("/api/meetings/{meeting_id}/end", dependencies=_L10_GUARD)
 async def post_end_meeting(
     meeting_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingSummaryRead]:
     """Facilitator-only endpoint to conclude the meeting and freeze summary snapshot."""
     summary = await end_meeting(db, meeting_id=meeting_id, user=user)
     return make_response(summary, request)
 
 
-@router.get(
-    "/api/meetings/{meeting_id}/summary",
-    response_model=ApiResponse[MeetingSummaryRead],
-)
+@router.get("/api/meetings/{meeting_id}/summary", dependencies=_L10_GUARD)
 async def get_ended_meeting_summary(
     meeting_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    user: CurrentUserDep,
+    db: DBDep,
 ) -> ApiResponse[MeetingSummaryRead]:
     """Return summary of any ended meeting (including seeded mt1 and mt2)."""
     summary = await get_meeting_summary(db, meeting_id=meeting_id, user=user)
@@ -184,8 +164,8 @@ async def get_ended_meeting_summary(
 async def team_realtime_ws(
     websocket: WebSocket,
     team_id: str,
-    token: str | None = Query(default=None),
-    user_id: str | None = Query(default=None),
+    token: Annotated[str | None, Query()] = None,
+    user_id: Annotated[str | None, Query()] = None,
 ) -> None:
     """Real-time WebSocket stream delivering snapshots, 1s timer ticks, and domain mutations."""
     settings = get_settings()
