@@ -30,6 +30,7 @@ export interface SeededUserSummary {
   role: "admin" | "team_member" | "observer";
   company_id: string;
   team_ids: string[];
+  is_super_admin?: boolean;
 }
 
 export interface UserProfile {
@@ -37,10 +38,32 @@ export interface UserProfile {
   name: string;
   email: string;
   role: "admin" | "team_member" | "observer";
+  is_super_admin?: boolean;
+  is_active?: boolean;
   company_id: string;
   company_name: string;
   company_timezone: string;
   teams: TeamSummary[];
+  features?: Record<string, boolean>;
+}
+
+export interface AuthPublicConfig {
+  demo_mode_enabled: boolean;
+  self_registration_enabled: boolean;
+  media_provider: MediaProviderType;
+}
+
+export interface InvitePreviewRead {
+  code: string;
+  company_id: string;
+  company_name: string;
+  team_id: string | null;
+  team_name: string | null;
+  role: "admin" | "team_member" | "observer";
+  email_hint: string | null;
+  expires_at: string;
+  valid: boolean;
+  reason: string | null;
 }
 
 export interface AuthTokenBundle {
@@ -314,4 +337,225 @@ export interface AuditLogRead {
   before_state: Record<string, unknown> | null;
   after_state: Record<string, unknown> | null;
   created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Two-Tier Admin Control Plane, Contact & Pluggable Realtime Comms Types
+// ---------------------------------------------------------------------------
+
+export type MediaProviderType = "local_webrtc" | "livekit" | "cloudflare_realtime";
+export type ChannelType = "team" | "meeting";
+export type ContactTopic = "demo" | "enterprise" | "support" | "partnership" | "general";
+export type ContactStatus = "new" | "in_review" | "resolved" | "archived";
+
+export interface CompanyFeatureFlagRead {
+  feature_key: string;
+  label: string;
+  description: string;
+  scope: "company" | "platform";
+  global_enabled: boolean;
+  company_enabled: boolean;
+  effective_enabled: boolean;
+  updated_at: string | null;
+}
+
+export interface PlatformFeatureFlagRead {
+  feature_key: string;
+  label: string;
+  description: string;
+  scope: "company" | "platform";
+  enabled: boolean;
+  updated_at: string | null;
+}
+
+export interface AdminTeamRead {
+  id: string;
+  company_id: string;
+  name: string;
+  member_count: number;
+}
+
+export interface AdminUserRead {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "team_member" | "observer";
+  is_super_admin: boolean;
+  is_active: boolean;
+  team_ids: string[];
+  created_at: string;
+}
+
+export interface CompanyInviteRead {
+  id: string;
+  company_id: string;
+  team_id: string | null;
+  team_name: string | null;
+  code: string;
+  email: string | null;
+  role: "admin" | "team_member" | "observer";
+  max_uses: number;
+  use_count: number;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+  is_active: boolean;
+}
+
+export interface MeetingRatingPoint {
+  meeting_id: string;
+  team_name: string;
+  ended_at: string;
+  avg_rating: number;
+}
+
+export interface TeamHealthStats {
+  team_id: string;
+  team_name: string;
+  member_count: number;
+  measurables_count: number;
+  open_issues: number;
+  solved_issues: number;
+  open_todos: number;
+  overdue_todos: number;
+  rocks_total: number;
+  rocks_on_track: number;
+  rocks_off_track: number;
+  ended_meetings: number;
+  avg_meeting_rating: number | null;
+  chat_messages: number;
+  active_calls: number;
+}
+
+export interface CompanyStatsRead {
+  company_id: string;
+  company_name: string;
+  company_timezone: string;
+  users_total: number;
+  users_active: number;
+  admins_count: number;
+  members_count: number;
+  observers_count: number;
+  teams_total: number;
+  scorecard_attainment_pct: number;
+  scores_evaluated: number;
+  rocks_total: number;
+  rocks_on_track: number;
+  rocks_off_track: number;
+  rocks_complete: number;
+  issues_open: number;
+  issues_solved: number;
+  todos_open: number;
+  todos_done: number;
+  todos_overdue: number;
+  todo_completion_pct: number;
+  meetings_total: number;
+  meetings_active: number;
+  avg_meeting_rating: number | null;
+  recent_meeting_ratings: MeetingRatingPoint[];
+  active_calls: number;
+  total_calls: number;
+  peak_concurrent_participants: number;
+  screen_share_calls: number;
+  total_chat_messages: number;
+  team_chat_messages: number;
+  meeting_chat_messages: number;
+  media_provider: MediaProviderType;
+  per_team: TeamHealthStats[];
+}
+
+export interface PlatformCompanySummary {
+  id: string;
+  name: string;
+  timezone: string;
+  created_at: string;
+  users_count: number;
+  teams_count: number;
+  meetings_count: number;
+  active_calls: number;
+  chat_messages: number;
+  disabled_features_count: number;
+}
+
+export interface PlatformStatsRead {
+  total_companies: number;
+  total_users: number;
+  active_users: number;
+  total_teams: number;
+  total_meetings: number;
+  active_meetings: number;
+  active_calls: number;
+  total_calls: number;
+  total_chat_messages: number;
+  pending_contacts: number;
+  total_contacts: number;
+  media_provider: MediaProviderType;
+  companies: PlatformCompanySummary[];
+}
+
+export interface ContactSubmissionRead {
+  id: string;
+  name: string;
+  email: string;
+  company_name: string | null;
+  team_size: string | null;
+  topic: ContactTopic;
+  message: string;
+  status: ContactStatus;
+  admin_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContactSubmitResponse {
+  id: string;
+  status: string;
+  created_at: string;
+}
+
+export interface ChatMessageRead {
+  id: string;
+  company_id: string;
+  team_id: string;
+  meeting_id: string | null;
+  channel_type: ChannelType;
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  body: string;
+  deleted: boolean;
+  created_at: string;
+}
+
+export interface MediaSessionRead {
+  provider: MediaProviderType;
+  endpoint_url: string;
+  token: string;
+  room_name: string;
+  call_session_id: string;
+  participant_identity: string;
+  participant_name: string;
+  can_publish: boolean;
+  can_screen_share: boolean;
+  is_moderator: boolean;
+  extra: Record<string, unknown>;
+}
+
+export interface RaisedHandRead {
+  user_id: string;
+  user_name: string;
+  user_role: string;
+  raised_at: string;
+}
+
+export interface ActiveCommsStatusRead {
+  provider: MediaProviderType;
+  team_huddle_room: string;
+  team_huddle_participants: number;
+  meeting_room: string | null;
+  meeting_participants: number;
+  raised_hands: RaisedHandRead[];
+  realtime_audio_video_enabled: boolean;
+  screen_share_enabled: boolean;
+  team_chat_enabled: boolean;
 }
