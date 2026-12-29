@@ -9,6 +9,7 @@ import {
   Clock,
   Crown,
   FileCheck2,
+  MessageSquare,
   Play,
   Square,
   Star,
@@ -32,12 +33,16 @@ import { useAuth } from "@/features/auth/auth-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { TracTiqLogo } from "@/components/brand/TracTiqLogo";
 import { AuditLogDrawer } from "@/features/audit/components/AuditLogDrawer";
+import { ChatPanel } from "@/features/comms/components/ChatPanel";
+import { MediaCallStage } from "@/features/comms/components/MediaCallStage";
+import { useCommsRoom } from "@/features/comms/hooks/use-comms-room";
 import { ScorecardSection } from "@/features/scorecard/components/ScorecardSection";
 import { IssuesSection } from "@/features/issues/components/IssuesSection";
 import { MeetingSummaryView } from "@/features/meetings/components/MeetingSummaryView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ResponsiveSheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 
 interface MeetingWorkspaceProps {
@@ -45,12 +50,13 @@ interface MeetingWorkspaceProps {
 }
 
 export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, hasFeature } = useAuth();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const tier = useViewportTier();
 
   const [auditOpen, setAuditOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [highlightedIssueId, setHighlightedIssueId] = useState<string | null>(
     null
   );
@@ -90,6 +96,13 @@ export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
     liveMeeting !== undefined
       ? liveMeeting
       : (overviewQuery.data?.team.active_meeting ?? null);
+
+  const meetingComms = useCommsRoom({
+    teamId,
+    channelType: "meeting",
+    meetingId: activeMeeting?.id ?? null,
+    enabled: Boolean(activeMeeting?.id && user),
+  });
 
   useEffect(() => {
     if (!activeMeeting || !user) return;
@@ -280,12 +293,21 @@ export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
     );
   };
 
+  const isModerator = Boolean(
+    isFacilitator || user?.role === "admin" || user?.is_super_admin
+  );
+  const l10Enabled = hasFeature("l10_meetings");
+  const avEnabled = hasFeature("realtime_audio_video");
+  const chatEnabled = hasFeature("team_chat");
+
   return (
     <AppShell
       currentTeamId={teamId}
       activeMeeting={activeMeeting}
       wsConnected={connected}
       onOpenAuditLog={() => setAuditOpen(true)}
+      onOpenComms={activeMeeting && chatEnabled ? () => setChatOpen(true) : undefined}
+      commsLabel="Meeting Chat"
       forceCollapsedRail={Boolean(activeMeeting)}
       mobileBottomPaddingExtra={Boolean(activeMeeting && isFacilitator)}
     >
@@ -300,7 +322,13 @@ export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
           </Link>
         </div>
 
-        {endedSummary ? (
+        {!l10Enabled ? (
+          <Card>
+            <CardContent className="p-6 text-sm text-[var(--text-secondary)]">
+              Level 10 Meetings are currently disabled by your workspace administrator.
+            </CardContent>
+          </Card>
+        ) : endedSummary ? (
           <MeetingSummaryView
             summary={endedSummary}
             onBackToTeam={() => setEndedSummary(null)}
@@ -698,6 +726,30 @@ export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
               </div>
             )}
 
+            {/* Native SFU Live Audio / Video / Screen-Share Stage */}
+            {avEnabled && (
+              <MediaCallStage
+                title={`${overview.team.name} L10 Live Room`}
+                transport={meetingComms.transportState}
+                inCall={meetingComms.inCall}
+                joiningCall={meetingComms.joiningCall}
+                participantCount={meetingComms.callParticipantCount}
+                isModerator={isModerator}
+                screenShareAllowed={meetingComms.screenShareEnabled}
+                hands={meetingComms.hands}
+                isLocalHandRaised={meetingComms.isLocalHandRaised}
+                onJoin={meetingComms.joinCall}
+                onLeave={meetingComms.leaveCall}
+                onToggleMic={meetingComms.toggleMic}
+                onToggleCamera={meetingComms.toggleCamera}
+                onToggleScreenShare={meetingComms.toggleScreenShare}
+                onToggleHandRaise={meetingComms.toggleHandRaise}
+                onPromote={meetingComms.promoteParticipant}
+                onMuteUser={meetingComms.muteParticipant}
+                onMuteAll={meetingComms.muteAll}
+              />
+            )}
+
             {/* Mobile Docked Facilitator Action Bar (Single-Mount when tier === "mobile") */}
             {tier === "mobile" && isFacilitator && (
               <div className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom,0px))] z-20 border-t border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-2">
@@ -713,6 +765,32 @@ export function MeetingWorkspace({ teamId }: MeetingWorkspaceProps) {
         open={auditOpen}
         onClose={() => setAuditOpen(false)}
       />
+
+      {activeMeeting && chatEnabled && user && (
+        <ResponsiveSheet
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          title="Level 10 Meeting Chat"
+          description={`${overview?.team.name || teamId} · Persisted meeting thread`}
+          desktopVariant="drawer"
+          headerIcon={<MessageSquare className="h-4 w-4 text-[var(--accent-text)]" />}
+        >
+          <div className="h-[calc(100dvh-5.5rem)]">
+            <ChatPanel
+              messages={meetingComms.messages}
+              loading={meetingComms.loadingMessages}
+              currentUserId={user.id}
+              isAdmin={user.role === "admin" || Boolean(user.is_super_admin)}
+              typingUsers={meetingComms.typingUsers}
+              wsConnected={meetingComms.wsConnected}
+              onSend={meetingComms.sendMessage}
+              onDelete={meetingComms.deleteMessage}
+              onTyping={meetingComms.sendTyping}
+              placeholder="Share notes, links, or questions in this L10..."
+            />
+          </div>
+        </ResponsiveSheet>
+      )}
     </AppShell>
   );
 }
